@@ -2,6 +2,7 @@ name: Build private ERP and publish automatic update
 # Builds only from the private application source; public repository receives release assets, not source code.
 # Smoke waits for product page render, modal visibility, and successful save completion.
 # UI smoke also covers the inventory cost-summary render path.
+# Release 2.0.44 adds fail-closed handling for unrecognized order-linked finance transaction types.
 # The application smoke command launches the packaged Electron UI and checks core workflows.
 run-name: Publish Trendyol ERP update from ${{ github.event_name == 'workflow_dispatch' && inputs.app_ref || 'audit/erp-core-corrections' }}
 
