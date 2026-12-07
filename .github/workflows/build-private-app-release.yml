@@ -1,4 +1,5 @@
 name: Build private ERP and publish automatic update
+run-name: Publish Trendyol ERP update from ${{ github.event_name == 'workflow_dispatch' && inputs.app_ref || 'audit/erp-core-corrections' }}
 
 on:
   push:
