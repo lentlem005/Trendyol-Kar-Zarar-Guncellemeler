@@ -1,0 +1,146 @@
+name: Build private ERP and publish automatic update
+
+on:
+  workflow_dispatch:
+    inputs:
+      app_ref:
+        description: Private application branch or tag to build
+        required: true
+        default: audit/erp-core-corrections
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: private-erp-update-publish
+  cancel-in-progress: false
+
+jobs:
+  build-and-publish:
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - name: Check private repository access secret
+        shell: pwsh
+        env:
+          APP_REPO_READ_TOKEN: ${{ secrets.APP_REPO_READ_TOKEN }}
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:APP_REPO_READ_TOKEN)) {
+            throw "Missing APP_REPO_READ_TOKEN. Add a fine-grained token with Contents: Read access to the private application repository as a repository Actions secret."
+          }
+
+      - name: Check out private application source
+        uses: actions/checkout@v5
+        with:
+          repository: lentlem005/-Trendyol-Kar-Zarar-Paneli
+          ref: ${{ inputs.app_ref }}
+          token: ${{ secrets.APP_REPO_READ_TOKEN }}
+          path: app
+          persist-credentials: false
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Install dependencies
+        working-directory: app
+        run: npm install --no-audit --no-fund
+
+      - name: Check JavaScript syntax
+        working-directory: app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          node --check src/main.js
+          node --check src/preload.js
+          node --check src/renderer.js
+          node --check src/domain.js
+          node --check src/trendyol.js
+
+      - name: Run regression tests
+        working-directory: app
+        run: npm test
+
+      - name: Check Electron packaging environment
+        working-directory: app
+        run: npm run smoke
+
+      - name: Build Windows installer
+        working-directory: app
+        run: npm run dist
+
+      - name: Verify installer and update metadata
+        working-directory: app
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = node -p "require('./package.json').version"
+          $installerName = "Trendyol.Kar-Zarar.Paneli.Setup.$version.exe"
+          $required = @(
+            (Join-Path "dist" $installerName),
+            (Join-Path "dist" "$installerName.blockmap"),
+            (Join-Path "dist" "latest.yml")
+          )
+          foreach ($file in $required) {
+            if (-not (Test-Path $file)) { throw "Build output missing: $file" }
+          }
+          $metadata = Get-Content "dist/latest.yml" -Raw
+          if ($metadata -notmatch [regex]::Escape($installerName)) {
+            throw "latest.yml does not reference $installerName"
+          }
+          "Verified version $version and all three update assets."
+
+      - name: Keep a downloadable build artifact
+        uses: actions/upload-artifact@v6
+        with:
+          name: Trendyol-Kar-Zarar-Paneli-Windows-${{ inputs.app_ref }}
+          path: |
+            app/dist/*.exe
+            app/dist/*.blockmap
+            app/dist/latest.yml
+          if-no-files-found: error
+          retention-days: 14
+
+      - name: Publish automatic update release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_REPOSITORY: ${{ github.repository }}
+        run: |
+          $ErrorActionPreference = "Stop"
+          $version = node -p "require('./app/package.json').version"
+          $tag = "v$version"
+          $installerName = "Trendyol.Kar-Zarar.Paneli.Setup.$version.exe"
+          $assetPaths = @(
+            "app/dist/$installerName",
+            "app/dist/$installerName.blockmap",
+            "app/dist/latest.yml"
+          )
+          foreach ($asset in $assetPaths) {
+            if (-not (Test-Path $asset)) { throw "Cannot publish missing asset: $asset" }
+          }
+
+          gh release view $tag --repo $env:RELEASE_REPOSITORY 2>$null | Out-Null
+          if ($LASTEXITCODE -ne 0) {
+            gh release create $tag --title $tag --notes "Trendyol Kar-Zarar Paneli $version automatic update" --repo $env:RELEASE_REPOSITORY
+            if ($LASTEXITCODE -ne 0) { throw "Could not create GitHub release $tag." }
+          }
+
+          gh release upload $tag $assetPaths --repo $env:RELEASE_REPOSITORY --clobber
+          if ($LASTEXITCODE -ne 0) { throw "Could not upload the installer and updater metadata." }
+
+          $publishedAssets = gh release view $tag --repo $env:RELEASE_REPOSITORY --json assets --jq '.assets[].name'
+          if ($LASTEXITCODE -ne 0) { throw "Could not verify release assets for $tag." }
+          foreach ($expected in @($installerName, "$installerName.blockmap", "latest.yml")) {
+            if ($publishedAssets -notcontains $expected) { throw "Published release is missing $expected" }
+          }
+
+          @(
+            "## Automatic update published",
+            "- Version: $version",
+            "- Release: https://github.com/$env:RELEASE_REPOSITORY/releases/tag/$tag",
+            "- Installer: $installerName",
+            "- Update metadata: latest.yml"
+          ) | Out-File -FilePath $env:GITHUB_STEP_SUMMARY -Append -Encoding utf8
