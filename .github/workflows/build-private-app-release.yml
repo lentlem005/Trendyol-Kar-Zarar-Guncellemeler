@@ -1,6 +1,10 @@
 name: Build private ERP and publish automatic update
 
 on:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/build-private-app-release.yml"
   workflow_dispatch:
     inputs:
       app_ref:
@@ -34,7 +38,7 @@ jobs:
         uses: actions/checkout@v5
         with:
           repository: lentlem005/-Trendyol-Kar-Zarar-Paneli
-          ref: ${{ inputs.app_ref }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && inputs.app_ref || 'audit/erp-core-corrections' }}
           token: ${{ secrets.APP_REPO_READ_TOKEN }}
           path: app
           persist-credentials: false
