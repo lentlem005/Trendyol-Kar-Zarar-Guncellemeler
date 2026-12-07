@@ -95,7 +95,7 @@ jobs:
       - name: Keep a downloadable build artifact
         uses: actions/upload-artifact@v6
         with:
-          name: Trendyol-Kar-Zarar-Paneli-Windows-${{ inputs.app_ref }}
+          name: Trendyol-Kar-Zarar-Paneli-Windows
           path: |
             app/dist/*.exe
             app/dist/*.blockmap
@@ -128,7 +128,8 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw "Could not create GitHub release $tag." }
           }
 
-          gh release upload $tag $assetPaths --repo $env:RELEASE_REPOSITORY --clobber
+          $uploadArgs = @("release", "upload", $tag) + $assetPaths + @("--repo", $env:RELEASE_REPOSITORY, "--clobber")
+          gh @uploadArgs
           if ($LASTEXITCODE -ne 0) { throw "Could not upload the installer and updater metadata." }
 
           $publishedAssets = gh release view $tag --repo $env:RELEASE_REPOSITORY --json assets --jq '.assets[].name'
